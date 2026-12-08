@@ -27,7 +27,7 @@ def no_copilot_credentials(monkeypatch):
 def test_login_default_models_logout_without_copying_tokens(monkeypatch, capsys, isolated_home):
     seen = []
 
-    def invoke(operation, *, notify=None, timeout=300):
+    def invoke(operation, *, data=None, notify=None, timeout=300):
         seen.append(operation)
         if operation == "login":
             notify({"login": {"url": "https://github.com/login/device", "code": "TEST-CODE"}})
@@ -498,3 +498,61 @@ def test_idle_adapter_releases_native_runtime_memory(monkeypatch):
         assert bridge.process is None
     finally:
         bridge.close()
+
+
+@pytest.mark.parametrize("value", ["http://company.ghe.com", "company.ghe.com.evil.com", "evil.com",
+                                   "https://company.ghe.com/path", "https://user@company.ghe.com"])
+def test_enterprise_host_rejects_untrusted_addresses(value):
+    with pytest.raises(copilot.CopilotError):
+        copilot_bridge.enterprise_host(value)
+
+
+@pytest.mark.parametrize("url,accepted", [("https://company.ghe.com/login/device", True),
+                                          ("https://github.com/login/device", False),
+                                          ("https://evil.com/login/device", False)])
+def test_enterprise_device_flow_uses_host_and_checks_verification_url(url, accepted):
+    async def run():
+        calls, emitted = [], []
+        def step(data):
+            return NS(to_dict=lambda: data)
+        async def begin(request):
+            calls.append(("begin", request.kind, request.method))
+            return NS(flow_id="flow", step=step({"kind": "input-required"}))
+        async def advance(request):
+            calls.append(("advance", getattr(request, "input", None)))
+            if getattr(request, "input", None):
+                return step({"kind": "device-code", "verificationUri": url, "userCode": "TEST-CODE"})
+            return step({"kind": "completed", "result": {"status": "completed"}})
+        async def cancel(request):
+            calls.append(("cancel", request.flow_id))
+        async def create(**kwargs):
+            return NS(session_id="session", rpc=NS(accounts=NS(login=NS(begin=begin, advance=advance,
+                                                                         cancel=cancel))))
+        async def delete(sid):
+            calls.append(("delete", sid))
+        async def status():
+            return NS(is_authenticated=True, login="user")
+        sdk = NS(AuthLoginBeginRequest=Wire, AuthLoginAdvanceRequest=Wire, AuthLoginCancelRequest=Wire,
+                 LoginProviderKind=NS(GIT_HUB_ENTERPRISE_CLOUD="enterprise"),
+                 AuthLoginMethod=NS(DEVICE_CODE="device-code"))
+        client = NS(create_session=create, delete_session=delete, get_auth_status=status)
+        if accepted:
+            assert (await copilot_bridge.login(client, sdk, emitted.append, "https://company.ghe.com"))["authenticated"]
+            assert emitted == [{"login": {"url": url, "code": "TEST-CODE"}}]
+        else:
+            with pytest.raises(copilot.CopilotError):
+                await copilot_bridge.login(client, sdk, emitted.append, "company.ghe.com")
+            assert not emitted
+        assert calls[:2] == [("begin", "enterprise", "device-code"), ("advance", "company.ghe.com")]
+        assert calls[-2:] == [("cancel", "flow"), ("delete", "session")]
+    asyncio.run(run())
+
+
+def test_cli_passes_enterprise_host(monkeypatch, isolated_home):
+    calls = []
+    def invoke(operation, *, data=None, notify=None, timeout=300):
+        calls.append((operation, data))
+        return {"authenticated": True}
+    monkeypatch.setattr(copilot, "invoke", invoke)
+    assert cli.main(["login", "copilot", "--host", "https://company.ghe.com", "--no-browser"]) == 0
+    assert calls == [("login", {"host": "https://company.ghe.com"})]

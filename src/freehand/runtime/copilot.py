@@ -188,11 +188,11 @@ class Bridge:
                 pipe.close()
 
 
-def invoke(operation: str, *, notify: Callable[[dict[str, Any]], Any] | None = None,
+def invoke(operation: str, *, data: dict[str, Any] | None = None, notify: Callable[[dict[str, Any]], Any] | None = None,
            timeout: float = 300) -> Any:
     bridge = Bridge()
     try:
-        result = bridge.request(operation, notify=notify, timeout=timeout)
+        result = bridge.request(operation, data=data, notify=notify, timeout=timeout)
         if operation in ("login", "status", "logout"):
             remember(result)
         return result

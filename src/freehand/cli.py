@@ -230,7 +230,7 @@ def login_copilot(args: argparse.Namespace) -> int:
                 webbrowser.open(data["url"])
     try:
         print("Starting the official Copilot runtime (first use may download it).", flush=True)
-        result = copilot.invoke("login", notify=notify, timeout=600)
+        result = copilot.invoke("login", data={"host": getattr(args, "host", None)}, notify=notify, timeout=600)
         if not result.get("authenticated"):
             print("GitHub Copilot sign-in was not completed.", file=sys.stderr)
             return 1
@@ -1217,6 +1217,7 @@ def main(argv: list[str] | None = None) -> int:
                         "vertex and vertex-claude use the Google Cloud sign-in")
     p.add_argument("--key-env", metavar="NAME", help="save a key under this variable's name instead, for a gateway "
                    'or another service that config.json names with "api_key_env"')
+    p.add_argument("--host", help="GitHub Enterprise Cloud host for Copilot login (e.g. https://company.ghe.com)")
     p.add_argument("--default", action="store_true", help="make this the provider of new sessions")
     p.add_argument("--region", help="the region of a regional service (bedrock: default AWS_REGION or us-east-1)")
     p.add_argument("--resource", help="the resource name in an Azure service's address (azure, azure-claude)")

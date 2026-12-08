@@ -107,3 +107,16 @@ Official references: [SDK](https://github.com/github/copilot-sdk),
 [OAuth setup](https://docs.github.com/en/copilot/how-tos/copilot-sdk/setup/github-oauth),
 [agent loop](https://github.com/github/copilot-sdk/blob/main/docs/features/agent-loop.md),
 [pricing](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing).
+
+### GitHub Enterprise Cloud
+
+To sign in with an enterprise on a `*.ghe.com` domain, use the official SDK's Enterprise Cloud device flow:
+
+```bash
+freehand login copilot --host https://some-company.ghe.com --default
+```
+
+The host is the GitHub identity host, not a custom Copilot inference endpoint. Freehand only opens the device
+verification URL when it matches the selected host. The sign-in is stored by the SDK runtime and can then be used
+by the terminal, browser, and desktop interfaces on that backend. To switch accounts, sign out and sign in again.
+GitHub Enterprise Server and arbitrary hosts are not supported by this option.

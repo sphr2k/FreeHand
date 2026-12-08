@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import sys
 from typing import Any, Callable
 
@@ -203,7 +204,15 @@ async def status(client: Any) -> dict:
     return {"authenticated": info.is_authenticated, "login": info.login or ""}
 
 
-async def login(client: Any, sdk: Any, emit: Callable[[dict], Any]) -> dict:
+def enterprise_host(value: str) -> str:
+    host = value.strip().lower().removeprefix("https://").removesuffix("/")
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ghe\.com", host):
+        raise CopilotError("Expected a GitHub Enterprise Cloud host, e.g. https://company.ghe.com.")
+    return host
+
+
+async def login(client: Any, sdk: Any, emit: Callable[[dict], Any], host: str = "") -> dict:
+    host = enterprise_host(host) if host else ""
     params = options()
     params["execution"]["max_tool_turns"] = 0
     params["github"] = {"fetch_managed_settings": False}
@@ -212,16 +221,23 @@ async def login(client: Any, sdk: Any, emit: Callable[[dict], Any]) -> dict:
     flow = None
     try:
         api = session.rpc.accounts.login
-        flow = await api.begin(sdk.AuthLoginBeginRequest(kind=sdk.LoginProviderKind.GIT_HUB,
+        flow = await api.begin(sdk.AuthLoginBeginRequest(kind=(sdk.LoginProviderKind.GIT_HUB_ENTERPRISE_CLOUD if host
+                                                              else sdk.LoginProviderKind.GIT_HUB),
                                                         method=sdk.AuthLoginMethod.DEVICE_CODE))
         step = flow.step
+        host_sent = False
         while True:
             data = step.to_dict()
             kind = data.get("kind")
             if kind == "completed" and (data.get("result") or {}).get("status") == "completed":
                 return await status(client)
+            if kind == "input-required" and host and not host_sent:
+                host_sent = True
+                step = await api.advance(sdk.AuthLoginAdvanceRequest(flow_id=flow.flow_id, input=host))
+                continue
             if kind == "device-code":
-                if str(data.get("verificationUri") or "").rstrip("/") != "https://github.com/login/device":
+                expected = f"https://{host or 'github.com'}/login/device"
+                if str(data.get("verificationUri") or "").rstrip("/") != expected:
                     raise CopilotError("Copilot returned an unexpected GitHub verification address.")
                 emit({"login": {"url": data["verificationUri"], "code": data["userCode"]}})
             elif kind != "awaiting":
@@ -254,7 +270,7 @@ async def serve(emit: Callable[[dict], Any]) -> None:
                 request = json.loads(line)
                 operation = request["operation"]
                 if operation == "login":
-                    result = await login(client, sdk, emit)
+                    result = await login(client, sdk, emit, request.get("host") or "")
                 elif operation == "logout":
                     await client.start()
                     await client.rpc.account.logout_current()
