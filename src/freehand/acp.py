@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import __version__, acp_mcp, control, mcp, session
+from freehand import __version__, acp_mcp, control, mcp, session, ui, usercommands
 from freehand.runtime.agent import image_part
 
 MAX_BYTES = 16 * 1024 * 1024
@@ -97,6 +97,38 @@ class Conversation:
         self.finished: threading.Thread | None = None
         ctl.listeners.append(self.event)
 
+    def project_instructions(self) -> bool:
+        return self.ctl.agent.cfg.get("project_instructions", True) is not False
+
+    def available_commands(self) -> list[dict[str, Any]]:
+        commands = []
+        for cmd in usercommands.available(self.ctl.cwd, self.project_instructions()):
+            entry = {"name": cmd["name"], "description": cmd["description"], "input": {"hint": "Optional arguments"}}
+            commands.append(entry)
+            if cmd["kind"] == "skill":
+                # T3 treats dollar-prefixed ACP commands as skills rather than slash commands.
+                commands.append({**entry, "name": "$" + cmd["name"]})
+        return commands
+
+    def model_options(self) -> list[dict[str, Any]]:
+        current = self.ctl.agent.cfg.get("model")
+        try:
+            models = ui.offered_models(self.ctl.agent.cfg)
+        except Exception:  # Discovery failure must not prevent a session from opening.
+            models = []
+        models = list(dict.fromkeys([m for m in [current, *models] if isinstance(m, str) and m]))
+        if not current or not models:
+            return []
+        options = [{"id": "model", "name": "Model", "category": "model", "type": "select",
+                    "currentValue": current, "options": [{"value": m, "name": m} for m in models]}]
+        efforts = session.model_efforts(self.ctl.agent.cfg)
+        effort = self.ctl.agent.cfg.get("reasoning_effort")
+        if efforts and effort in efforts:
+            options.append({"id": "reasoning_effort", "name": "Reasoning effort", "category": "thought_level",
+                            "type": "select", "currentValue": effort,
+                            "options": [{"value": e, "name": ui.effort_label(e, efforts)} for e in efforts]})
+        return options
+
     def update(self, **update: Any) -> None:
         self.write({"jsonrpc": "2.0", "method": "session/update",
                     "params": {"sessionId": self.ctl.dir.name, "update": update}})
@@ -150,7 +182,10 @@ class Conversation:
                 raise RpcError(-32000, "Authentication required. Run `freehand login` in a terminal first.")
             self.active, self.cancelled, self.status = True, False, "error"
         try:
-            self.ctl.send(text, images)
+            command = text.lstrip()
+            if command.startswith("$"):
+                command = "/" + command[1:]
+            self.ctl.send(usercommands.expand(self.ctl.cwd, command, self.project_instructions()) or text, images)
         except Exception:
             self.active = False
             raise
@@ -255,6 +290,7 @@ class Server:
                                 "error": {"code": -32600, "message": "Duplicate outstanding request id"}})
                     return
                 self.pending.add(rid)
+        commands_update = None
         try:
             params = msg.get("params", {})
             if not isinstance(params, dict):
@@ -262,6 +298,9 @@ class Server:
             result = self.dispatch(method, params, rid)
             if method == "session/prompt":
                 return
+            if method in ("session/new", "session/load"):
+                conv = self.sessions[result["sessionId"] if method == "session/new" else params["sessionId"]]
+                commands_update = conv, conv.available_commands()
             reply = {"result": result}
         except RpcError as exc:
             reply = {"error": {"code": exc.code, "message": exc.message}}
@@ -274,6 +313,9 @@ class Server:
             reply = {"error": {"code": -32603, "message": "Freehand could not complete the request."}}
         if not notification:
             self.finish(rid, reply)
+        if commands_update is not None:
+            conv, commands = commands_update
+            conv.update(sessionUpdate="available_commands_update", availableCommands=commands)
 
     def dispatch(self, method: str, params: dict[str, Any], rid: Any) -> dict[str, Any]:
         if method == "initialize":
@@ -292,12 +334,26 @@ class Server:
             raise RpcError(-32600, "Initialize the connection first.")
         if method in ("session/new", "session/load"):
             return self.open(params, load=method == "session/load")
-        if method not in ("session/prompt", "session/cancel"):
+        if method not in ("session/prompt", "session/cancel", "session/set_config_option"):
             raise RpcError(-32601, "Method not found")
         sid = string(params, "sessionId")
         conv = self.sessions.get(sid)
         if conv is None:
             raise RpcError(-32602, "Unknown sessionId; create or load the session first.")
+        if method == "session/set_config_option":
+            config_id = params.get("configId")
+            if config_id not in ("model", "reasoning_effort"):
+                raise RpcError(-32602, "Unknown configuration option.")
+            value = string(params, "value")
+            options = conv.model_options()
+            option = next((item for item in options if item["id"] == config_id), None)
+            if not option or value not in [item["value"] for item in option["options"]]:
+                raise RpcError(-32602, "Unknown configuration value.")
+            with conv.lock:
+                if conv.active:
+                    raise RpcError(-32000, "Cannot change model while a prompt is running.")
+                conv.ctl.configure(config_id, value)
+            return {"configOptions": conv.model_options()}
         if method == "session/cancel":
             conv.cancel()
         else:
@@ -354,7 +410,10 @@ class Server:
                 ctl.suggestions.cancel()
             broker.close()
             raise
-        return {} if load else {"sessionId": directory.name}
+        result = {"configOptions": conv.model_options()}
+        if not load:
+            result["sessionId"] = directory.name
+        return result
 
     def close(self) -> None:
         for conv in self.sessions.values():
@@ -376,7 +435,8 @@ class Stdio:
         if self.stopped.is_set():
             return
         try:
-            self.queue.put_nowait((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
+            # History replay can fill the queue faster than even a healthy client can drain it.
+            self.queue.put((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"), timeout=5)
         except queue.Full:
             self.stopped.set()
 

@@ -23,8 +23,9 @@ Set defaults through Freehand's normal configuration, or put per-process overrid
 freehand --provider openai-chat --api-base http://localhost:8000/v1 --model local-model acp
 ```
 
-Overrides apply to new sessions, not to global defaults or the configuration of a loaded session. ACP model/mode
-selectors are not exposed in this version. Clients launched outside a terminal may have a different `PATH` and
+Overrides apply to new sessions, not to global defaults or the configuration of a loaded session. ACP clients can
+select a model from the current connection; mode selectors are not exposed. Clients launched outside a terminal may
+have a different `PATH` and
 environment; use an absolute executable path and arrange for any required API-key environment variable to be
 inherited. Do not put keys in command-line arguments.
 
@@ -102,6 +103,16 @@ the connection cancels active turns and releases its MCP resources; saved histor
 There is no session-list/fork API, remote transport, v2 preview, client filesystem/terminal delegation, or ACP
 permission-request mechanism. Commands run locally via Freehand's existing bash tool. A client must retain the
 returned ID to load a session; `freehand sessions --all` also lists the locally saved IDs.
+
+## Skills and slash commands in T3 Code
+
+Freehand advertises its slash commands via ACP's `available_commands_update` when a session is created or loaded.
+Freehand also advertises skills with T3 Code’s `$` prefix so they appear as skills, not only as slash commands.
+Type `$` in T3 Code or `/` in a client with ACP slash commands, or send `/skill-name optional arguments`
+as a text prompt in your Freehand thread. Personal skills go in `~/.freehand/skills/<name>/SKILL.md`
+(or under `FREEHAND_HOME` if set). Project skills in `.agents/skills/` and `.freehand/skills/` only appear in
+sessions that include project instructions. Skills with `disable-model-invocation: true` remain available for
+explicit use. Reopen or start a session to refresh the menu after changing skills.
 
 ## Session MCP
 

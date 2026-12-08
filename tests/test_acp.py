@@ -126,6 +126,36 @@ def test_initialize_validation_and_stdout(peers, tmp_path):
     assert not json.loads((session.sessions_dir() / sid / "config.json").read_text())["project_instructions"]
 
 
+def test_model_config_options_and_switch(monkeypatch, tmp_path):
+    from freehand import acp, ui
+
+    monkeypatch.setattr(ui, "offered_models", lambda cfg: ["model-a", "model-b"])
+    monkeypatch.setattr(session, "model_efforts", lambda cfg, model=None: ["low", "high"])
+    session.write_settings({"model": "model-a", "reasoning_effort": "low", "session_titles": "off"})
+    server = acp.Server(lambda msg: None, {})
+    server.dispatch("initialize", {"protocolVersion": 1}, 1)
+    result = server.dispatch("session/new", {"cwd": str(tmp_path), "mcpServers": []}, 2)
+    option = result["configOptions"][0]
+    assert option["currentValue"] == "model-a"
+    assert [item["value"] for item in option["options"]] == ["model-a", "model-b"]
+    assert result["configOptions"][1]["category"] == "thought_level"
+    sid = result["sessionId"]
+    changed = server.dispatch("session/set_config_option", {"sessionId": sid, "configId": "model",
+                                                             "value": "model-b"}, 3)
+    assert changed["configOptions"][0]["currentValue"] == "model-b"
+    assert json.loads((session.sessions_dir() / sid / "config.json").read_text())["model"] == "model-b"
+    changed = server.dispatch("session/set_config_option", {"sessionId": sid, "configId": "reasoning_effort",
+                                                             "value": "high"}, 4)
+    assert changed["configOptions"][1]["currentValue"] == "high"
+    assert json.loads((session.sessions_dir() / sid / "config.json").read_text())["reasoning_effort"] == "high"
+    with pytest.raises(acp.RpcError):
+        server.dispatch("session/set_config_option", {"sessionId": sid, "configId": "model", "value": "bad"}, 5)
+    with pytest.raises(acp.RpcError):
+        server.dispatch("session/set_config_option", {"sessionId": sid, "configId": "reasoning_effort",
+                                                       "value": "bad"}, 6)
+    server.close()
+
+
 def test_prompt_bash_stream_and_reload(peers, tmp_path):
     srv = FakeResponses([[call("bash", 1, command="printf acp-demo > result.txt; printf running")],
                          [say("Done ✓")], [say("Resumed")]])
@@ -443,3 +473,61 @@ def test_retry_notice_separates_repeated_partial_text_without_echoing_errors(tmp
     text = "".join(m["params"]["update"]["content"]["text"] for m in messages)
     assert "retry" in text.lower() and "private-provider-credential" not in text
     assert text.startswith("partial") and text.endswith("replacement")
+
+
+def test_skill_commands_on_new_and_load_respect_project_trust(peers, tmp_path, isolated_home):
+    project = tmp_path / "project"
+    personal = tmp_path / "freehand-home" / "skills" / "personal" / "SKILL.md"
+    local = project / ".agents" / "skills" / "local" / "SKILL.md"
+    for path in (personal, local):
+        path.parent.mkdir(parents=True)
+        path.write_text(f"---\nname: {path.parent.name}\ndescription: Test skill\n"
+                        "disable-model-invocation: true\n---\nSkill body\n", encoding="utf-8")
+    srv = FakeResponses([[say("Not expanded")], [say("Expanded")]])
+    configure(srv)
+
+    def names(peer, sid):
+        msg = peer.until(lambda m: m.get("method") == "session/update" and m["params"]["sessionId"] == sid
+                         and m["params"]["update"]["sessionUpdate"] == "available_commands_update")
+        return {c["name"] for c in msg["params"]["update"]["availableCommands"]}
+
+    try:
+        peer = peers()
+        peer.initialize()
+        untrusted = peer.new(project)
+        advertised = names(peer, untrusted)
+        assert {"personal", "$personal"} <= advertised
+        assert not {"local", "$local"} & advertised
+        assert peer.response(peer.prompt(untrusted, "/local untouched"))["result"]["stopReason"] == "end_turn"
+        session.set_trust(project, True)
+        trusted = peer.new(project)
+        assert {"local", "$local", "personal", "$personal"} <= names(peer, trusted)
+        peer.close()
+
+        peer = peers()
+        peer.initialize()
+        peer.request("session/load", {"sessionId": trusted, "cwd": str(project), "mcpServers": []})
+        assert {"local", "$local", "personal", "$personal"} <= names(peer, trusted)
+        assert peer.response(peer.prompt(trusted, "$local with arguments"))["result"]["stopReason"] == "end_turn"
+        first, second = [r["input"][0]["content"][0]["text"] for r in srv.requests]
+        assert first.endswith("/local untouched")
+        assert "<skills>" not in second
+        assert second.endswith(f"Use the `local` skill: read {local.resolve()} first and follow it.\n\nwith arguments")
+    finally:
+        srv.close()
+
+
+def test_load_replays_history_larger_than_output_queue(peers, tmp_path):
+    peer = peers()
+    peer.initialize()
+    sid = peer.new(tmp_path)
+    journal = session.sessions_dir() / sid / "log" / "journal.jsonl"
+    journal.parent.mkdir(exist_ok=True)
+    text = "saved output " * 512
+    journal.write_text((json.dumps({"kind": "assistant", "text": text}) + "\n") * 400, encoding="utf-8")
+    peer.close()
+
+    peer = peers()
+    peer.initialize()
+    peer.request("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []})
+    assert [u["content"]["text"] for u in updates(peer, "agent_message_chunk")] == [text] * 400
