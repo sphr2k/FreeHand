@@ -263,7 +263,8 @@ async def serve(emit: Callable[[dict], Any]) -> None:
         emit({"error": INSTALL})
         return
     client = CopilotClient(mode="empty", runtime=RuntimeConnection.for_inprocess(
-        base_directory=str(auth.home() / "copilot-sdk")))
+        base_directory=os.path.expanduser(os.environ.get("FREEHAND_COPILOT_HOME") or
+                                          str(auth.home() / "copilot-sdk"))))
     try:
         while line := await asyncio.to_thread(sys.stdin.readline):
             try:

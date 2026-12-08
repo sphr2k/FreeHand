@@ -12,3 +12,13 @@ python3 scripts/fork-replay/replay.py /path/to/copy/acp.py
 
 The script uses `npx` to run ast-grep 0.51.3. It requires exactly one match and checks
 that the result compiles before writing. Zero or multiple matches leave the input unchanged.
+
+To replay the optional shared Copilot CLI state directory on a disposable copy of upstream
+`src/freehand/copilot_bridge.py`, run:
+
+```sh
+python3 scripts/fork-replay/replay.py /path/to/copy/copilot_bridge.py copilot-home
+```
+
+This rule only changes the SDK state directory expression; `docs/copilot.md` describes how to enable it and the
+consequences of sharing credentials and runtime state. The upstream file must already import `os` and `auth`.

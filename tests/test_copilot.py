@@ -556,3 +556,27 @@ def test_cli_passes_enterprise_host(monkeypatch, isolated_home):
     monkeypatch.setattr(copilot, "invoke", invoke)
     assert cli.main(["login", "copilot", "--host", "https://company.ghe.com", "--no-browser"]) == 0
     assert calls == [("login", {"host": "https://company.ghe.com"})]
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_sdk_runtime_directory(monkeypatch, isolated_home, shared):
+    seen = []
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+        async def stop(self):
+            pass
+    def runtime(**kwargs):
+        seen.append(kwargs["base_directory"])
+        return None
+    if shared:
+        monkeypatch.setenv("FREEHAND_COPILOT_HOME", "~/shared-copilot")
+    else:
+        monkeypatch.delenv("FREEHAND_COPILOT_HOME", raising=False)
+    sdk = NS()
+    monkeypatch.setitem(sys.modules, "copilot", NS(CopilotClient=Client, rpc=sdk,
+                        RuntimeConnection=NS(for_inprocess=runtime)))
+    monkeypatch.setitem(sys.modules, "copilot.rpc", sdk)
+    monkeypatch.setattr(copilot_bridge.sys, "stdin", NS(readline=lambda: ""))
+    asyncio.run(copilot_bridge.serve(lambda msg: None))
+    assert seen == [str(Path.home() / "shared-copilot") if shared else str(isolated_home / "copilot-sdk")]

@@ -43,10 +43,25 @@ interface must have the optional SDK installed; installing it into a different P
 For a separate adapter environment, `FREEHAND_COPILOT_PYTHON` can name its Python executable. That environment must
 contain both this version of Freehand and the pinned Copilot SDK.
 
+To reuse a Copilot CLI login instead of signing in again, set `FREEHAND_COPILOT_HOME` to the CLI's state directory
+on the backend machine (normally `~/.copilot`) for every Freehand process. For example:
+
+```bash
+export FREEHAND_COPILOT_HOME="$HOME/.copilot"
+freehand models --provider copilot
+freehand --provider copilot
+```
+
+Listing models refreshes Freehand's cached sign-in status. The SDK accesses that directory directly; Freehand does
+not copy tokens. This shares runtime state with the Copilot CLI, so logging out or changing accounts in either
+application can affect the other. Unset the variable to return to Freehand's isolated SDK directory. Set it in the
+backend's environment, not just a browser, when using the web or desktop interface.
+
 ## Credentials and usage
 
 - The official runtime performs OAuth and manages credentials, using its secure-storage support. Its state directory
-  is `$FREEHAND_HOME/copilot-sdk` (normally `~/.freehand/copilot-sdk`). Freehand does not extract OAuth or Copilot
+  is `$FREEHAND_HOME/copilot-sdk` (normally `~/.freehand/copilot-sdk`) unless `FREEHAND_COPILOT_HOME` overrides it.
+  Freehand does not extract OAuth or Copilot
   access tokens, put them in `auth.json`, or include them in model request traces.
 - `copilot-status.json` contains only the last observed login name and an authenticated flag for the UI. The runtime
   checks the actual credentials when used; a cached flag is not an entitlement or quota check.

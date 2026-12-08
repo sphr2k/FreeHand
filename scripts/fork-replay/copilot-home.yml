@@ -1,0 +1,15 @@
+id: freehand-copilot-shared-home
+language: Python
+rule:
+  pattern: 'client = CopilotClient(mode="empty", runtime=RuntimeConnection.for_inprocess(base_directory=str(auth.home() / "copilot-sdk")))'
+  inside:
+    all:
+      - kind: function_definition
+      - has:
+          field: name
+          regex: '^serve$'
+    stopBy: end
+fix: |-
+  client = CopilotClient(mode="empty", runtime=RuntimeConnection.for_inprocess(
+      base_directory=os.path.expanduser(os.environ.get("FREEHAND_COPILOT_HOME") or
+                                        str(auth.home() / "copilot-sdk"))))
