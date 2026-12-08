@@ -605,3 +605,55 @@ def test_load_replays_history_larger_than_output_queue(peers, tmp_path):
     peer.initialize()
     peer.request("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []})
     assert [u["content"]["text"] for u in updates(peer, "agent_message_chunk")] == [text] * 400
+
+
+def test_goal_continues_until_complete_and_survives_reload(peers, tmp_path):
+    srv = FakeResponses([[say("First step done.")], [call("update_goal", 1, status="complete")],
+                         [say("Objective verified.")]])
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new(tmp_path)
+        assert peer.response(peer.prompt(sid, "/goal Verify the migration"))["result"] == {"stopReason": "end_turn"}
+        assert "goal" in {cmd["name"] for update in updates(peer, "available_commands_update")
+                          for cmd in update["availableCommands"]}
+        assert len(srv.requests) == 3
+        assert any(tool["name"] == "update_goal" for tool in srv.requests[1]["tools"])
+        assert not any(tool["name"] == "update_goal" for tool in srv.requests[2]["tools"])
+        peer.close()
+        resumed = peers()
+        resumed.initialize()
+        resumed.request("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []})
+        assert resumed.response(resumed.prompt(sid, "/goal"))["result"] == {"stopReason": "end_turn"}
+        assert updates(resumed, "agent_message_chunk")[-1]["content"]["text"] == "Goal (complete): Verify the migration"
+        assert len(srv.requests) == 3
+    finally:
+        srv.close()
+
+
+def test_cancelling_goal_pauses_it_until_explicit_resume(peers, tmp_path):
+    srv = FakeResponses([[call("bash", 1, command="sleep 20")], [say("Unrelated reply")],
+                         [call("update_goal", 2, status="blocked")], [say("Waiting on the user.")]])
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new(tmp_path)
+        rid = peer.prompt(sid, "/goal Work until done")
+        peer.until(lambda m: m.get("params", {}).get("update", {}).get("sessionUpdate") == "tool_call")
+        peer.send("session/cancel", {"sessionId": sid}, notification=True)
+        assert peer.response(rid)["result"] == {"stopReason": "cancelled"}
+        assert peer.response(peer.prompt(sid, "/goal edit Revised objective"))["result"] == {"stopReason": "end_turn"}
+        assert updates(peer, "agent_message_chunk")[-1]["content"]["text"] == "Goal (paused): Revised objective"
+        assert peer.response(peer.prompt(sid, "An unrelated question"))["result"] == {"stopReason": "end_turn"}
+        assert len(srv.requests) == 2
+        assert peer.response(peer.prompt(sid, "/goal resume"))["result"] == {"stopReason": "end_turn"}
+        assert len(srv.requests) == 4
+        peer.response(peer.prompt(sid, "/goal"))
+        assert updates(peer, "agent_message_chunk")[-1]["content"]["text"] == "Goal (blocked): Revised objective"
+        peer.response(peer.prompt(sid, "/goal clear"))
+        peer.response(peer.prompt(sid, "/goal"))
+        assert updates(peer, "agent_message_chunk")[-1]["content"]["text"].startswith("No goal.")
+    finally:
+        srv.close()

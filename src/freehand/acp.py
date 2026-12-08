@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import __version__, acp_mcp, control, mcp, session, ui, usercommands
+from freehand import __version__, acp_mcp, control, goals, mcp, session, ui, usercommands
 from freehand.runtime.agent import image_part
 
 MAX_BYTES = 16 * 1024 * 1024
@@ -102,8 +102,8 @@ class Conversation:
         return self.ctl.agent.cfg.get("project_instructions", True) is not False
 
     def available_commands(self) -> list[dict[str, Any]]:
-        commands = []
-        for cmd in usercommands.available(self.ctl.cwd, self.project_instructions()):
+        commands = [{"name": "goal", "description": goals.DESCRIPTION, "input": {"hint": goals.HINT}}]
+        for cmd in usercommands.available(self.ctl.cwd, self.project_instructions(), taken={"goal"}):
             entry = {"name": cmd["name"], "description": cmd["description"], "input": {"hint": "Optional arguments"}}
             commands.append(entry)
             if cmd["kind"] == "skill":
@@ -176,17 +176,32 @@ class Conversation:
 
     def prompt(self, rid: Any, blocks: Any, finish: Callable[[Any, dict], None]) -> None:
         text, images = content(blocks)
+        command = text.lstrip()
+        if command.startswith("$"):
+            command = "/" + command[1:]
+        head, *args = command.split(maxsplit=1) or [""]
         with self.lock:
             if self.active:
                 raise RpcError(-32000, "A prompt is already running in this session.")
-            if session.credentials_problem(self.ctl.agent.cfg):
+            problem = session.credentials_problem(self.ctl.agent.cfg)
+            if head == "/goal":
+                if images:
+                    raise RpcError(-32602, "Send goal attachments in a separate message.")
+                if args and self.ctl.locked_elsewhere():
+                    raise RpcError(-32000, "The session is running in another Freehand window.")
+                notice, start = self.ctl.goals.command(args[0].strip() if args else "", busy=False, problem=problem)
+                self.text("agent_message_chunk", notice + ("\n\n" if start else ""))
+                if not start:
+                    finish(rid, {"result": {"stopReason": "end_turn"}})
+                    return
+                text = goals.CONTINUE
+            elif problem:
                 raise RpcError(-32000, "Authentication required. Run `freehand login` in a terminal first.")
+            else:
+                text = usercommands.expand(self.ctl.cwd, command, self.project_instructions()) or text
             self.active, self.cancelled, self.status = True, False, "error"
         try:
-            command = text.lstrip()
-            if command.startswith("$"):
-                command = "/" + command[1:]
-            self.ctl.send(usercommands.expand(self.ctl.cwd, command, self.project_instructions()) or text, images)
+            self.ctl.send(text, images)
         except Exception:
             self.active = False
             raise

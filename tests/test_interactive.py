@@ -458,3 +458,19 @@ def test_the_terminal_names_a_session_after_its_first_exchange(tmp_path, monkeyp
     finally:
         srv.close()
     assert len(srv.requests) == 2
+
+
+def test_goal_in_terminal_keeps_working_after_plain_reply(tmp_path):
+    srv = FakeResponses([[say("Partial progress.")], [call("update_goal", 1, status="complete")],
+                         [say("All done.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        drv.turn("/goal Finish the migration")
+        drv.send("/goal\r")
+        wait_until(lambda: "Goal (complete): Finish the migration" in drv.out, what="completed goal")
+        drv.quit()
+        assert "Partial progress." in drv.out and "All done." in drv.out
+        assert len(srv.requests) == 3
+    finally:
+        srv.close()

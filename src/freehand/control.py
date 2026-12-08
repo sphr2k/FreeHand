@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from freehand import export, hooks, inputs, session, ui
+from freehand.goals import CONTINUE, Goals
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
@@ -197,6 +198,7 @@ class Controller:
     def __init__(self, session_dir: Path, cwd: Path) -> None:
         self.dir, self.cwd = session_dir, cwd
         self.agent = Agent(session_dir)
+        self.goals = Goals(session_dir, self.agent)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
@@ -607,6 +609,7 @@ class Controller:
             message: str | None = text
             while message:
                 if not self.turn(message, images):
+                    self.goals.update("paused")
                     break
                 with self.lock:
                     leftovers = self.agent.take_pending(limit=1)
@@ -623,6 +626,8 @@ class Controller:
                         self.emit({"type": "user", "text": message, "images": len(images),
                                    "queue_id": entry.get("id") if entry else None,
                                    "pics": [p["image_url"] for p in parts], "n": len(self.asked())})
+                    elif not self.stopping and self.goals.active():
+                        message = CONTINUE
                     else:
                         break
         finally:
@@ -680,6 +685,7 @@ class Controller:
         for _, data in images:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
+        text = self.goals.context(text)
         if self.fresh:
             trusted = self.agent.cfg.get("project_instructions", True) is not False
             text = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names) + text
@@ -785,6 +791,7 @@ class Controller:
         if first:
             self.emit({"type": "stopping"})
         self.agent.cancel()
+        self.goals.update("paused")
 
     def _wait_snapshot(self) -> None:
         snap = self._last_snap

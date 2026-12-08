@@ -41,6 +41,7 @@ from rich.text import Text
 
 from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
                       usercommands)
+from freehand.goals import CONTINUE, DESCRIPTION as GOAL_DESCRIPTION, Goals
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -59,6 +60,7 @@ COMMAND_GROUPS = [
         "/export": "save this session as a web page (or Markdown: /export notes.md)",
     }),
     ("Session", {
+        "/goal": GOAL_DESCRIPTION,
         "/new": "start a new session in this directory",
         "/resume": "switch to an earlier session (ctrl+a: every folder's; ctrl+r renames, ctrl+d deletes)",
         "/rename": "give this session a title",
@@ -1014,7 +1016,8 @@ class Renderer:
             self.output_lines(body, "" if self.live or ok else status)
             self.last_output = (head, result)
         else:
-            self.result(name, args, False, result.splitlines()[:3])
+            ok = name == "update_goal" and result in ("Goal complete.", "Goal blocked.")
+            self.result(name, args, ok, result.splitlines()[:3])
 
     def end_group(self) -> None:
         """The run of commands is over: it becomes its summary line (printed now where it could not be drawn live)."""
@@ -1219,7 +1222,7 @@ class Interactive:
     message for its next step; Esc or Ctrl-C stops the turn; Ctrl-D quits when idle."""
 
     BUSY_OK = {"/help", "/status", "/usage", "/thinking", "/theme", "/skills", "/diff", "/copy", "/quit", "/vim",
-               "/mouse"}
+               "/mouse", "/goal"}
 
     def __init__(self, session_dir: Path, cwd: Path, *, console: Console | None = None,
                  pt_input: Any = None, pt_output: Any = None, first: str | None = None,
@@ -1281,6 +1284,7 @@ class Interactive:
     def open(self, session_dir: Path) -> None:
         self.dir = session_dir
         self.agent = Agent(session_dir)
+        self.goals = Goals(session_dir, self.agent)
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
         self.agent.observer = self.observe
@@ -1430,8 +1434,9 @@ class Interactive:
     def interrupt(self) -> None:
         if self.busy:
             self.stopping = True
-            self.refresh()
             self.agent.cancel()
+            self.goals.update("paused")
+            self.refresh()
 
     def _wait_snapshot(self) -> None:
         snap = self._last_snap
@@ -1839,6 +1844,7 @@ class Interactive:
                 attached = images or []
                 while message:
                     if not self.send(message, attached):
+                        self.goals.update("paused")
                         break
                     attached = []
                     with self.queue_lock:
@@ -1848,6 +1854,8 @@ class Interactive:
                     message = "\n\n".join(leftovers) if leftovers else None
                     if message:
                         self.renderer.user(message)
+                    elif not self.stopping and self.goals.active():
+                        message = CONTINUE
             finally:
                 with self.queue_lock:
                     self.return_pending()
@@ -1939,6 +1947,7 @@ class Interactive:
         for _, data in images or []:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
+        text = self.goals.context(text)
         if self.fresh:
             text = session.context_block(self.cwd, project=self.trusted()) + text
             self.fresh = False
@@ -2331,7 +2340,13 @@ class Interactive:
         arg = arg.strip()
         if cmd == "/quit":
             return "quit"
-        if cmd == "/undo":
+        if cmd == "/goal":
+            notice, start = self.goals.command(self.expand_pastes(arg), busy=self.busy,
+                                               problem=session.credentials_problem(self.agent.cfg))
+            self.say(notice, "dim")
+            if start:
+                self.start_turn(CONTINUE)
+        elif cmd == "/undo":
             self.undo()
         elif cmd == "/help":
             self.help()

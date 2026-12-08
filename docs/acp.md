@@ -126,6 +126,16 @@ as a text prompt in your Freehand thread. Personal skills go in `~/.freehand/ski
 sessions that include project instructions. Skills with `disable-model-invocation: true` remain available for
 explicit use. Reopen or start a session to refresh the menu after changing skills.
 
+## Session goals
+
+`/goal <objective>` works in the terminal and over ACP. It starts working toward a saved session objective and
+continues past ordinary replies until the model marks the goal complete or blocked. Over ACP, those follow-ups
+stay inside the same prompt request so the client can cancel them. Cancelling or hitting a turn error pauses the goal.
+
+Use `/goal` to inspect the saved state, `/goal edit <objective>` to change it, `/goal pause` to stop follow-ups,
+`/goal resume` to start again, and `/goal clear` to remove it. In ACP clients, cancel the running prompt before
+sending another slash command. Opening a saved session alone does not start work.
+
 ## Session MCP
 
 Clients may supply **stdio** servers (`name`, `command`, `args`, `env`) and **Streamable HTTP** servers (`type: "http"`,

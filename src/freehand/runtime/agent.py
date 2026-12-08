@@ -736,6 +736,8 @@ class Agent:
         self._resp: Any = None                         # the open model response, so cancel() can cut it
         self._abort: Callable[[], None] | None = None  # cuts the active network socket even before headers arrive
         self._steer: Any = None                        # while a steerable call runs: sends a message into it
+        self.goal_active: Callable[[], bool] = lambda: False
+        self.update_goal: Callable[[str], str] | None = None
         self.tools_gate: Any = None                    # an Event set once the files' snapshot is taken (see ui)
         self.steerable = False                         # set by an interface someone types into (see Responses)
         self._ws_off = False                           # the service refused WebSocket mode: HTTP for the session
@@ -760,7 +762,15 @@ class Agent:
 
     @property
     def tools(self) -> list[dict[str, Any]]:
-        return tool_specs(self.user)
+        specs = tool_specs(self.user)
+        if self.goal_active():
+            specs.append({"type": "function", "name": "update_goal",
+                          "description": "Mark the active session goal complete only after verifying the objective, "
+                                         "or blocked if further progress requires the user or an external change.",
+                          "parameters": {"type": "object", "properties": {
+                              "status": {"type": "string", "enum": ["complete", "blocked"]}},
+                              "required": ["status"], "additionalProperties": False}})
+        return specs
 
     # ---- files -------------------------------------------------------------------------------------------------- #
     def log(self, msg: str) -> None:
@@ -1831,6 +1841,10 @@ class Agent:
                     try:
                         if name == "bash":
                             result = self.tool_bash(args, k)
+                        elif name == "update_goal" and self.update_goal is not None:
+                            status = args.get("status")
+                            result = (self.update_goal(status) if status in ("complete", "blocked")
+                                      else "Expected goal status complete or blocked.")
                         else:
                             result = f"unknown tool {name}"
                     except Cancelled:
