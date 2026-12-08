@@ -1,0 +1,23 @@
+id: freehand-acp-open-config-options
+language: Python
+rule:
+  pattern: 'return {} if load else {"sessionId": directory.name}'
+  inside:
+    all:
+      - kind: function_definition
+      - has:
+          field: name
+          regex: '^open$'
+      - inside:
+          all:
+            - kind: class_definition
+            - has:
+                field: name
+                regex: '^Server$'
+          stopBy: end
+    stopBy: end
+fix: |-
+  result = {"configOptions": conv.model_options()}
+  if not load:
+      result["sessionId"] = directory.name
+  return result
