@@ -912,7 +912,17 @@ def cmd_acp(args: argparse.Namespace) -> int:
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
                                   ("provider", args.provider), ("api_base", args.api_base),
                                   ("api_key_env", args.api_key_env)) if v}
-    return acp.run(overrides)
+    if args.connection:
+        from freehand import connections, session
+        if overrides:
+            print("--connection cannot be combined with provider, model or effort overrides.", file=sys.stderr)
+            return 2
+        try:
+            connections.select(session.load_settings(), args.connection)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+    return acp.run(overrides, args.connection)
 
 
 def cmd_web(args: argparse.Namespace) -> int:
@@ -1272,7 +1282,9 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("arguments", nargs="?", default="{}")
     for x in (t, c):
         x.add_argument("--timeout", type=float, default=120.0, help="seconds to wait for the server (default 120)")
-    sub.add_parser("acp", help="ACP v1 agent over stdio for editors and other clients").set_defaults(func=cmd_acp)
+    p = sub.add_parser("acp", help="ACP v1 agent over stdio for editors and other clients")
+    p.add_argument("--connection", help="saved connection name or ID for new sessions")
+    p.set_defaults(func=cmd_acp)
     p = sub.add_parser("web", help="the interface in a browser window, served to this machine only")
     p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free one)")
     p.add_argument("--no-open", action="store_true", help="print the address instead of opening a browser")

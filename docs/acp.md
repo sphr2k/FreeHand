@@ -29,6 +29,18 @@ have a different `PATH` and
 environment; use an absolute executable path and arrange for any required API-key environment variable to be
 inherited. Do not put keys in command-line arguments.
 
+To pin an ACP process to a saved connection independently of the default, pass its name or ID after `acp`:
+
+```bash
+freehand acp --connection OpenAI
+freehand acp --connection Numa
+```
+
+Names are case-insensitive; if names are duplicated, use the connection ID from `~/.freehand/config.json`.
+The selection does not change the default and applies only to new sessions. Loading a session keeps its saved
+connection. Do not combine `--connection` with the global provider, endpoint, model or effort overrides. In an
+editor configuration, use `"args": ["acp", "--connection", "OpenAI"]` for the OpenAI connection.
+
 ### Zed
 
 In **Agent Settings → External Agents → Add Agent → Add Custom Agent**, add this to your Zed settings, replacing

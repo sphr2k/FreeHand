@@ -73,6 +73,18 @@ def activate(data: dict, cid: str) -> None:
     data["active_connection"] = cid
 
 
+def select(settings: dict, name: str) -> dict:
+    """Select a saved connection in a copy, by ID or an unambiguous case-insensitive name."""
+    data = materialize(settings)
+    profiles = data["connections"]
+    matches = [cid for cid, profile in profiles.items() if profile["name"].casefold() == name.casefold()]
+    cid = name if name in profiles else matches[0] if len(matches) == 1 else None
+    if cid is None:
+        raise ValueError("Connection name is ambiguous; use its ID." if matches else "Connection not found.")
+    activate(data, cid)
+    return data
+
+
 def switch_provider(settings: dict, name: str, extra: dict) -> tuple[dict, list[str]]:
     data = materialize(settings)
     config = {"provider": name, **{k: v for k, v in extra.items() if v is not None}}

@@ -16,11 +16,11 @@ from freehand import session
 
 
 class Peer:
-    def __init__(self):
+    def __init__(self, *args):
         env = {k: v for k, v in os.environ.items()
                if not any(s in k for s in ("TOKEN", "API_KEY", "SECRET", "FREEHAND_SESSION"))}
         env["ACP_TEST_KEY"] = "offline-test"
-        self.proc = subprocess.Popen([sys.executable, "-m", "freehand", "acp"], env=env,
+        self.proc = subprocess.Popen([sys.executable, "-m", "freehand", "acp", *args], env=env,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.inbox = queue.Queue()
         self.seen = []
@@ -90,8 +90,8 @@ class Peer:
 def peers():
     made = []
 
-    def make():
-        peer = Peer()
+    def make(*args):
+        peer = Peer(*args)
         made.append(peer)
         return peer
 
@@ -154,6 +154,46 @@ def test_model_config_options_and_switch(monkeypatch, tmp_path):
         server.dispatch("session/set_config_option", {"sessionId": sid, "configId": "reasoning_effort",
                                                        "value": "bad"}, 6)
     server.close()
+
+
+def test_explicit_connection_routes_new_sessions_without_changing_default(peers, tmp_path):
+    left, right = FakeResponses([[say("OpenAI")]]), FakeResponses([[say("Numa")]])
+    try:
+        a = {"provider": "openai-responses", "api_base": left.url, "api_key_env": "ACP_TEST_KEY", "model": "a"}
+        b = {"provider": "openai-responses", "api_base": right.url, "api_key_env": "ACP_TEST_KEY", "model": "b"}
+        settings = {**a, "session_titles": "off", "active_connection": "one", "connections": {
+            "one": {"name": "OpenAI", "config": a, "models": ["a"]},
+            "two": {"name": "Numa", "config": b, "models": ["b"]},
+        }}
+        session.write_settings(settings)
+        peer = peers("--connection", "numa")
+        peer.initialize()
+        result = peer.request("session/new", {"cwd": str(tmp_path), "mcpServers": []})
+        sid = result["sessionId"]
+        assert [x["value"] for x in result["configOptions"][0]["options"]] == ["b"]
+        cfg = json.loads((session.sessions_dir() / sid / "config.json").read_text())
+        assert cfg["connection_id"] == "two" and cfg["api_base"] == right.url
+        assert peer.response(peer.prompt(sid, "hello"))["result"]["stopReason"] == "end_turn"
+        assert len(right.requests) == 1 and not left.requests
+        assert session.load_settings()["active_connection"] == "one"
+        peer.close()
+        other = peers("--connection", "one")
+        other.initialize()
+        other.request("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []})
+        assert json.loads((session.sessions_dir() / sid / "config.json").read_text())["connection_id"] == "two"
+    finally:
+        left.close()
+        right.close()
+
+
+def test_invalid_or_ambiguous_connection_fails_before_protocol(tmp_path):
+    profiles = {key: {"name": "Same", "config": {}} for key in ("one", "two")}
+    session.write_settings({"connections": profiles, "active_connection": "one"})
+    for name in ("missing", "same"):
+        proc = subprocess.run([sys.executable, "-m", "freehand", "acp", "--connection", name],
+                              capture_output=True, timeout=10)
+        assert proc.returncode == 2 and not proc.stdout
+        assert b"Connection" in proc.stderr and b"Traceback" not in proc.stderr
 
 
 def test_prompt_bash_stream_and_reload(peers, tmp_path):

@@ -257,8 +257,9 @@ class Conversation:
 
 
 class Server:
-    def __init__(self, write: Callable[[dict], None], overrides: dict[str, Any] | None = None):
-        self.write, self.overrides = write, overrides or {}
+    def __init__(self, write: Callable[[dict], None], overrides: dict[str, Any] | None = None,
+                 connection: str | None = None):
+        self.write, self.overrides, self.connection = write, overrides or {}, connection
         self.initialized = False
         self.sessions: dict[str, Conversation] = {}
         self.pending: set[Any] = set()
@@ -386,7 +387,7 @@ class Server:
                 old.close()
                 del self.sessions[sid]
         else:
-            directory = session.create(cwd, interactive=True, overrides=self.overrides)
+            directory = session.create(cwd, interactive=True, overrides=self.overrides, connection=self.connection)
         broker = acp_mcp.Broker(directory, specs)
         try:
             ctl = control.Controller(directory, cwd)
@@ -474,9 +475,9 @@ class Stdio:
             self.stopped.set()
 
 
-def run(overrides: dict[str, Any] | None = None) -> int:
+def run(overrides: dict[str, Any] | None = None, connection: str | None = None) -> int:
     wire = Stdio()
-    server = Server(wire.send, overrides)
+    server = Server(wire.send, overrides, connection)
     buffer = b""
     previous = signal.getsignal(signal.SIGTERM)
 
