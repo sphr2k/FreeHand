@@ -175,3 +175,20 @@ The initial implementation was verified locally on macOS with these tests and th
 JetBrains, Chrome ACP/OpenBot and WSL acceptance remain unverified.** Before claiming a particular client works, use
 a clean temporary `FREEHAND_HOME` and demo project to check new → edit → running output → stop → load → continue,
 plus an actual host-injected tool call where supported. Never capture screenshots from a personal Freehand home.
+
+### emend
+
+To use emend for Python symbol searches and structured edits, add a stdio MCP server named `emend` in T3 Code
+with command `uvx` and arguments `--from`, `emend[mcp]==0.5.6`, `emend`, `mcp`. Use an absolute path for `uvx`
+if T3 Code does not inherit your shell's `PATH`. Start a new ACP session and run `freehand mcp tools emend`
+to verify that the server is available. Use `search`, `references`, and `transform` through the MCP server;
+if only the emend CLI is available, use `uvx emend` instead.
+
+For Freehand outside T3 Code, register it directly:
+
+```sh
+freehand mcp add emend -- uvx --from 'emend[mcp]==0.5.6' emend mcp
+freehand mcp tools emend
+```
+
+Use one registration method per ACP session to avoid a duplicate server name.

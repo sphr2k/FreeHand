@@ -43,6 +43,7 @@ When changing `desktop/`, run `python3 ../.github/scripts/npm_audit.py`, `npm ru
 
 ## Rules
 
+- For Python symbol searches and structural edits, prefer emend when available. See [emend setup](docs/acp.md#emend).
 - What the model sees (`prompt.md`, the tool descriptions in `tool_specs`, the status line, harness notes, the
   first message's context block in `session.context_block`) is not changed as part of another task. Ask first.
 - Do not add a feature that decides something for the model: no plan mode, todo tool, sub-agent tool, automatic
