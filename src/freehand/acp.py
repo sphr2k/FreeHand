@@ -93,6 +93,7 @@ class Conversation:
         self.cancel_done = threading.Event()
         self.cancel_done.set()
         self.status = "error"
+        self.failure = ""
         self.tool: str | None = None
         self.output = ""
         self.finished: threading.Thread | None = None
@@ -171,7 +172,15 @@ class Conversation:
                 self.tool = None
             elif kind == "turn_end":
                 self.status = event["status"]
-                if self.status not in ("replied", "interrupted", "error"):
+                summary = event.get("summary", "")
+                # Provider bodies can echo secrets; expose only recognized, fixed diagnostics.
+                if self.status == "stopped_usage_limit":
+                    self.failure = "The Freehand turn reached a usage limit."
+                elif self.status == "error" and re.fullmatch(
+                    r'[^\s]+ answered HTTP 400: the result for tool call "[^"\s]+" was already submitted\.', summary
+                ):
+                    self.failure = "HTTP 400: The provider already received this tool result. Try a new thread."
+                if self.status not in ("replied", "interrupted", "error", "stopped_usage_limit"):
                     self.text("agent_message_chunk", event.get("summary", ""))
 
     def prompt(self, rid: Any, blocks: Any, finish: Callable[[Any, dict], None]) -> None:
@@ -199,7 +208,7 @@ class Conversation:
                 raise RpcError(-32000, "Authentication required. Run `freehand login` in a terminal first.")
             else:
                 text = usercommands.expand(self.ctl.cwd, command, self.project_instructions()) or text
-            self.active, self.cancelled, self.status = True, False, "error"
+            self.active, self.cancelled, self.status, self.failure = True, False, "error", ""
         try:
             self.ctl.send(text, images)
         except Exception:
@@ -224,7 +233,7 @@ class Conversation:
                         reply = {"result": {"stopReason": reasons[self.status]}}
                     else:
                         reply = {"error": {"code": -32603,
-                                           "message": "The Freehand turn failed or reached a usage limit."}}
+                                           "message": self.failure or "The Freehand turn failed. See the session log."}}
                     self.active = False
                     finish(rid, reply)
                     return

@@ -657,3 +657,25 @@ def test_cancelling_goal_pauses_it_until_explicit_resume(peers, tmp_path):
         assert updates(peer, "agent_message_chunk")[-1]["content"]["text"].startswith("No goal.")
     finally:
         srv.close()
+
+
+@pytest.mark.parametrize(("status", "summary", "message"), [
+    ("error", 'localhost answered HTTP 400: the result for tool call "call_mock" was already submitted.',
+     "HTTP 400: The provider already received this tool result. Try a new thread."),
+    ("error", "private-provider-detail", "The Freehand turn failed. See the session log."),
+    ("stopped_usage_limit", "private-provider-detail", "The Freehand turn reached a usage limit."),
+])
+def test_prompt_reports_safe_failure(monkeypatch, tmp_path, status, summary, message):
+    from types import SimpleNamespace
+    from freehand.acp import Conversation
+
+    monkeypatch.setattr(session, "credentials_problem", lambda cfg: None)
+    ctl = SimpleNamespace(dir=tmp_path, cwd=tmp_path, listeners=[], agent=SimpleNamespace(cfg={}),
+                          worker=SimpleNamespace(join=lambda: None))
+    updates, replies = [], []
+    conv = Conversation(ctl, None, updates.append)
+    ctl.send = lambda *_: conv.event({"type": "turn_end", "status": status, "summary": summary})
+    conv.prompt(1, [{"type": "text", "text": "hello"}], lambda _, reply: replies.append(reply))
+    conv.finished.join(2)
+    assert replies == [{"error": {"code": -32603, "message": message}}]
+    assert not updates
